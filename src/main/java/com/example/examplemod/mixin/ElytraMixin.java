@@ -21,38 +21,29 @@ public abstract class ElytraMixin {
     private static final double GRAVITY = 0.08D;
 
     // Lookup tables
-    private static final int TABLE_SIZE = 3600;
+    private static final int TABLE_SIZE =  3600;
     private static final double DEGREE_STEP = 0.1;
     private static final double[] SIN_TABLE = new double[TABLE_SIZE];
     private static final double[] COS_TABLE = new double[TABLE_SIZE];
 
     static {
         for (int i = 0; i < TABLE_SIZE; i++) {
-            double rad = Math.toRadians(i * DEGREE_STEP);
+            double rad = i * (2*Math.PI / TABLE_SIZE);
             SIN_TABLE[i] = Math.sin(rad);
             COS_TABLE[i] = Math.cos(rad);
         }
     }
 
-    private static double fastSin(double radians) {
-        double degrees = Math.toDegrees(radians) % 360.0;
-        if (degrees < 0) degrees += 360.0;
-        double idx = degrees / DEGREE_STEP;
-        int low = (int) Math.floor(idx) % TABLE_SIZE;
-        int high = (low + 1) % TABLE_SIZE;
-        double frac = idx - low;
-        return Math.fma(SIN_TABLE[low], 1.0 - frac, SIN_TABLE[high] * frac);
+    private static double fastSin(double rad) {
+        int idx = (int)(rad / (2*Math.PI) * TABLE_SIZE) & (TABLE_SIZE-1);
+        return SIN_TABLE[idx];
     }
 
-    private static double fastCos(double radians) {
-        double degrees = Math.toDegrees(radians) % 360.0;
-        if (degrees < 0) degrees += 360.0;
-        double idx = degrees / DEGREE_STEP;
-        int low = (int) Math.floor(idx) % TABLE_SIZE;
-        int high = (low + 1) % TABLE_SIZE;
-        double frac = idx - low;
-        return Math.fma(COS_TABLE[low], 1.0 - frac, COS_TABLE[high] * frac);
+    private static double fastCos(double rad) {
+        int idx = (int)(rad / (2*Math.PI) * TABLE_SIZE) & (TABLE_SIZE-1);
+        return COS_TABLE[idx];
     }
+
 
     // Reflection for private methods
     private static final AtomicReference<Method> SET_FLAG_CACHE = new AtomicReference<>(null);
@@ -114,6 +105,15 @@ public abstract class ElytraMixin {
         } catch (Exception ignored) {}
     }
 
+
+    double vx, vy, vz;
+    double horizontalSpeed;
+    float pitch;
+    double pitchRad;
+    double cosPitch, sinPitch, l;
+    double m;
+    double correctionX, correctionZ;
+
     @Inject(method = "travel", at = @At("HEAD"), cancellable = true)
     public void onTravel(Vec3 movementInput, CallbackInfo ci) {
         Player player = (Player) (Object) this;
@@ -126,46 +126,45 @@ public abstract class ElytraMixin {
 
         player.resetFallDistance();
 
-        float pitch = player.getXRot();
-        double pitchRad = Math.toRadians(pitch);
+        pitch = player.getXRot();
+        pitchRad = Math.toRadians(pitch);
 
-        double cosPitch = fastCos(pitchRad);
-        double sinPitch = fastSin(pitchRad);
-        double l = cosPitch * cosPitch;
+        cosPitch = fastCos(pitchRad);
+       sinPitch = fastSin(pitchRad);
+        l = cosPitch * cosPitch;
 
         Vec3 velocity = player.getDeltaMovement();
         Vec3 look = player.getLookAngle();
-        double horizontalSpeed = Math.hypot(velocity.x, velocity.z);
 
-        double yDelta = GRAVITY * (l * 0.75 - 1.0);
-        velocity = velocity.add(0.0, yDelta, 0.0);
+        vx = velocity.x;
+        vy = velocity.y + GRAVITY*(l*0.75-1.0);
+        vz = velocity.z;
 
-        double horizontalVelocity = Math.hypot(velocity.x, velocity.z);
+        horizontalSpeed = Math.sqrt(vx * vx + vz * vz);
 
-        if (horizontalVelocity > 0.0) {
-            if (velocity.y < 0.0) {
-                double m = velocity.y * -0.1 * l;
-                velocity = velocity.add(
-                        look.x * m / horizontalVelocity,
-                        m,
-                        look.z * m / horizontalVelocity
-                );
+        if (horizontalSpeed > 0.0001) {
+            if (vy < 0.0) {
+               m = vy * -0.1 * l;
+                vx += look.x * m / horizontalSpeed;
+                vy += m;
+                vz += look.z * m / horizontalSpeed;
             }
             if (pitch < 0.0F) {
-                double m = horizontalSpeed * -sinPitch * 0.04;
-                velocity = velocity.add(
-                        -look.x * m / horizontalVelocity,
-                        m * 3.2,
-                        -look.z * m / horizontalVelocity
-                );
+                m = horizontalSpeed * -sinPitch * 0.04;
+                vx += -look.x*m/horizontalSpeed;
+                vy += m*3.2;
+                vz += -look.z*m/horizontalSpeed;
+
             }
 
-            double correctionX = look.x / horizontalVelocity * horizontalSpeed - velocity.x;
-            double correctionZ = look.z / horizontalVelocity * horizontalSpeed - velocity.z;
-            velocity = velocity.add(correctionX * 0.1, 0.0, correctionZ * 0.1);
+            correctionX = look.x - vx;
+            correctionZ = look.z- vz;
+            vx += correctionX*0.1;
+            vz += correctionZ*0.1;
         }
 
-        player.setDeltaMovement(velocity.multiply(0.99, 0.98, 0.99));
+
+        player.setDeltaMovement(vx*0.99, vy*0.98, vz*0.99);
         player.move(MoverType.SELF, player.getDeltaMovement());
 
         boolean isClient = player.level().isClientSide();
