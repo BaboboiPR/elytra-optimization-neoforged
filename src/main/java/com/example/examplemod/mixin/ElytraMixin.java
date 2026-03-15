@@ -22,7 +22,7 @@ public abstract class ElytraMixin {
 
     // Lookup tables
     private static final int TABLE_SIZE =  3600;
-    private static final double DEGREE_STEP = 0.1;
+    //private static final double DEGREE_STEP = 0.1;
     private static final double[] SIN_TABLE = new double[TABLE_SIZE];
     private static final double[] COS_TABLE = new double[TABLE_SIZE];
 
